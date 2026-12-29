@@ -35,7 +35,8 @@ function play($: EngineInterface, event: Happening) {
 }
 
 async function fall($: EngineInterface) {
-  const set = await $.theme.set({ backdrop: { scene: 'dots', glass: false } })
+  // Clear glass: the app's own panels, the strip around the message box among them, let the snow through at half strength.
+  const set = await $.theme.set({ backdrop: { scene: 'dots', glass: { blur: 0, opacity: 0.5 } } })
   isUp = set.isDrawn
 
   return set

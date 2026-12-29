@@ -379,11 +379,9 @@ const veil = buffer({ scale: 1 / CELL, filter: 'nearest' }, p => {
   const cover = 0.05 - 0.1 * (1 - storm.white) - 1.4 * (1 - storm.grown) - 0.75 * thin * sqrt(thin)
   const speck = rnd(floor(x), row)
   const v = cover + shape + 0.68 * smoothstep(0.34, 0.72, streak) + (speck - 0.5) * 0.39
-  // The message box breaks the wind for a short way behind it.
-  const lee = g.known && row < g.top + 2 ? smoothstep(-14, 0, col - g.left) * smoothstep(g.right + 1, g.right - 1, col) : 0
   // The pointer sweeps a clear path through the storm, which closes again in a second or two.
   const swept = smoothstep(12, 90, length(airAt(vec2((col + 0.5) * CELL, row * CELL + g.offset))))
-  const lit = v - 0.5 * lee - 1.2 * swept
+  const lit = v - 1.2 * swept
   return vec4(lit < 0.25 ? 0 : lit > 0.62 ? 1 : 0.5, 0, 0, 1)
 })
 
@@ -453,11 +451,10 @@ const flying = shapes(
     const many = (330 + 230 * sqrt(storm.strength) * (1 - 0.4 * storm.strength)) * (1 - storm.white) * 1.29 * area * sky.at(vec2(1, 0)).y
     const event = eventsNow()
     const isShown = id < min(many * (1 + 1.4 * event.heavy + 0.5 * abs(event.blast)), FLAKES) && tail < 0.5 + 3.4 * storm.tails * (0.5 + 0.5 * rnd(id, 541))
-    const isBehind = strayed.z < 0.5 && g.known && flake.y < g.top && flake.x > g.left && flake.x < g.right
     const lean = atan(0.11 + 0.2 * storm.strength, max(1.05 * storm.strength, 0.05))
     const isLarge = rnd(id, 5) < 0.3 + 0.35 * event.heavy && tail < 0.5
     const dot = dotAt(vertex, floor(flake.x + 0.5 + tail * cos(lean)), floor(flake.y + 0.5 + tail * sin(lean)), isLarge ? LARGE : SMALL)
-    return { at: dot.at, a: dot.a, hide: !isShown || isBehind || dot.hide }
+    return { at: dot.at, a: dot.a, hide: !isShown || dot.hide }
   },
   spot => disc(spot.a, spot.px),
 )

@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
-const BACK = { plugin: 'snow-dots', component: 'Backdrop', requestId: 'b', props: { scene: 'dots', plugin: 'snow-dots', glass: false } } as const
+const BACK = { plugin: 'snow-dots', component: 'Backdrop', requestId: 'b', props: { scene: 'dots', plugin: 'snow-dots', glass: { blur: 0, opacity: 0.5 } } } as const
 const CALM = { quiet: 1, rush: 0, gust: 0, heavy: 0, whirl: 0, blast: 0, star: 0 }
 const start = 1_800_000 * 1000 + 60_000
 

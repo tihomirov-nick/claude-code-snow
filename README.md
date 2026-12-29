@@ -13,10 +13,11 @@ Then open a new session.
 ## What it does
 
 - **Cursor.** Move it and the snow is swept along. Hold it still and flakes gather round it in a slow ring.
-- **Drifts.** They start to grow ten minutes after Claude's last reply. Dig them with the cursor. They melt when Claude gets back to work.
+- **Drifts.** They start to grow ten minutes after Claude's last reply. Dig them with the cursor. What you dig stays dug for a good while. They melt when Claude gets back to work.
 - **Events by chance**, every 4 to 12 minutes: heavy snowfall, a whirlwind, a squall, a falling star or a storm.
 - **Events by the clock.** A storm on the hour, a snowfall at half past.
 - **A falling star** when Claude finishes a turn that took more than two minutes.
+- **Sweep the storm.** The cursor clears a path through it.
 - **A storm** if the cursor has not moved for five minutes and nothing runs.
 - Snow is dimmed behind the text, so replies stay readable. It follows light and dark mode and rests under Reduce Motion.
 

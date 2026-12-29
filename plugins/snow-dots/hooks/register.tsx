@@ -22,6 +22,8 @@ let mood = { quiet: 1, rush: 0, gust: 0, heavy: 0, whirl: 0, blast: 0, star: 0 }
 let nextAt = 0
 let halfHour = -1
 let turnBegan = 0
+// Whether the scene is up: setting it again would start the snow over.
+let isUp = false
 
 function change($: EngineInterface, next: Partial<typeof mood>) {
   mood = { ...mood, ...next }
@@ -32,8 +34,11 @@ function play($: EngineInterface, event: Happening) {
   change($, { [event]: 1 - mood[event] })
 }
 
-function fall($: EngineInterface) {
-  return $.theme.set({ backdrop: { scene: 'dots', glass: false } })
+async function fall($: EngineInterface) {
+  const set = await $.theme.set({ backdrop: { scene: 'dots', glass: false } })
+  isUp = set.isDrawn
+
+  return set
 }
 
 // By chance every 4 to 12 minutes, and by the clock: a storm on the hour, a snowfall at half past.
@@ -67,6 +72,7 @@ export const register: Register = on => {
     if (word === 'off') {
       await $.store.set('isOff', true)
       await $.theme.clear()
+      isUp = false
 
       return { text: 'Snow is off. Turn it on: /snow on' }
     }
@@ -75,11 +81,13 @@ export const register: Register = on => {
 
       return { text: word === 'events off' ? 'Only quiet snow from now on' : 'Random and hourly events are on' }
     }
-    await $.store.set('isOff', false)
-    const set = await fall($)
-    if (!set.isDrawn) return { text: `Snow is not drawn yet: ${set.reason}` }
+    if (!isUp || word === 'on') {
+      await $.store.set('isOff', false)
+      const set = await fall($)
+      if (!set.isDrawn) return { text: `Snow is not drawn yet: ${set.reason}` }
+    }
     if (word === 'drifts') {
-      change($, { rush: 1 })
+      change($, { rush: 1 - mood.rush })
 
       return { text: 'Drifts are growing: about 15 seconds' }
     }
@@ -101,7 +109,7 @@ export const register: Register = on => {
   on('turn.start', async ($, e, next) => {
     if (e.agentId === undefined) {
       turnBegan = await $.clock.now()
-      change($, { quiet: 0, rush: 0 })
+      change($, { quiet: 0 })
     }
 
     return next(e)

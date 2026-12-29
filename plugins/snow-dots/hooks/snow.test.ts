@@ -5,10 +5,16 @@ const BACK = { plugin: 'snow-dots', component: 'Backdrop', requestId: 'b', props
 const CALM = { quiet: 1, rush: 0, gust: 0, heavy: 0, whirl: 0, blast: 0, star: 0 }
 const start = 1_800_000 * 1000 + 60_000
 
+let sets = 0
+
 function world(on: On) {
+  sets = 0
   mock.store(on)
   on('command.register', () => ({ value: { command: 'snow' } }))
-  on('theme.set', () => ({ value: { isDrawn: true, requestId: 'b' } }))
+  on('theme.set', () => {
+    sets += 1
+    return { value: { isDrawn: true, requestId: 'b' } }
+  })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
   on('turn.complete', (_, e) => ({ text: e.answer }))
@@ -24,9 +30,11 @@ test('commands call events, a turn melts the drifts', async ($, on) => {
   expect(await mood()).toEqual(CALM)
   await $.command.run({ command: 'snow', args: 'storm' } as never)
   await $.command.run({ command: 'snow', args: 'drifts' } as never)
+  // A command never sets the scene again: that would start the snow over.
+  expect(sets).toBe(1)
   expect(await mood()).toEqual({ ...CALM, gust: 1, rush: 1 })
   await $.turn.start({ text: 'x', turnId: 't1' })
-  expect(await mood()).toEqual({ ...CALM, gust: 1, quiet: 0 })
+  expect(await mood()).toEqual({ ...CALM, gust: 1, rush: 1, quiet: 0 })
   await ui.unmount()
 })
 

@@ -21,8 +21,9 @@ const FALL_FOR = 26
 const WHIRL_FOR = 14
 const BLAST_FOR = 5
 const STAR_FOR = 1.7
+const RUSH_FOR = 14
 
-// quiet: 1 while no turn runs. rush: 1 to grow the drifts at once. The rest each call one event when they flip: gust a
+// quiet: 1 while no turn runs. The rest each call one event when they flip: rush grows the drifts in seconds, gust is a
 // storm, heavy a thick snowfall, whirl a whirlwind that crosses the window, blast a squall, star a falling star.
 const mood = values({ quiet: [0, 1], rush: [0, 1], gust: [0, 1], heavy: [0, 1], whirl: [0, 1], blast: [0, 1], star: [0, 1] })
 
@@ -75,8 +76,8 @@ const speedOf = (at: vec2, was: vec2): vec2 => {
 // 0: still seconds, storm frame, how far it has faded, 1 if it was called. 1: quiet seconds, amount of snow, the last
 // `gust`, seconds since the last storm began. 2 is what the pictures read, renewed once a beat: storm frame, fade,
 // blown, fallen. For heavy, whirl, blast and star in turn: 3 is seconds since each was called, 4 the flips last seen,
-// 5 a number from chance drawn at the call.
-const sky: Buffer = buffer({ size: [6, 1], float: 32, filter: 'nearest' }, p => {
+// 5 a number from chance drawn at the call. 6: seconds since the drifts were rushed, and the last `rush`.
+const sky: Buffer = buffer({ size: [7, 1], float: 32, filter: 'nearest' }, p => {
   const a = sky.at(vec2(0, 0))
   const b = sky.at(vec2(1, 0))
   const c = sky.at(vec2(2, 0))
@@ -85,7 +86,12 @@ const sky: Buffer = buffer({ size: [6, 1], float: 32, filter: 'nearest' }, p => 
     if (p.cell.x < 0.5) return vec4(0, NONE, 0, 0)
     if (p.cell.x < 1.5) return vec4(0, 0, mood.gust, 999)
     if (p.cell.x < 2.5) return vec4(NONE, 0, 0, 0)
+    if (p.cell.x > 5.5) return vec4(999, mood.rush, 0, 0)
     return p.cell.x < 3.5 ? vec4(999) : p.cell.x < 4.5 ? vec4(mood.heavy, mood.whirl, mood.blast, mood.star) : vec4(0.5)
+  }
+  if (p.cell.x > 5.5) {
+    const last = sky.at(p.cell)
+    return abs(mood.rush - last.y) > 0.5 ? vec4(0, mood.rush, 0, 0) : vec4(min(last.x + dt, 999), last.y, 0, 0)
   }
   if (p.cell.x > 2.5) {
     const since = sky.at(vec2(3, 0))
@@ -215,11 +221,13 @@ const drift: Buffer = buffer({ size: [COLUMNS, 1], float: 32, filter: 'linear' }
   const c = sky.at(vec2(1, 0))
   const s = now()
   const force = stormOf(s.frame, s.fade).strength
-  const isGrowing = c.x > DRIFT_AFTER || mood.rush > 0.5
+  // A rush ends by itself, so what is dug after it stays dug.
+  const isRushed = sky.at(vec2(6, 0)).x < RUSH_FOR
+  const isGrowing = c.x > DRIFT_AFTER || isRushed
   let deep = old.r
   if (mood.quiet < 0.5) deep = deep * exp(-dt / 4)
   else if (isGrowing) {
-    const rate = mood.rush > 0.5 ? 1 / 6 : 1 / 1080 + 0.05 * force
+    const rate = isRushed ? 1 / 4 : 1 / 1080 + 0.05 * force
     deep = deep + max(fullAt(x) - deep, 0) * (1 - exp(-dt * rate))
   }
   let goal = old.g
@@ -229,9 +237,9 @@ const drift: Buffer = buffer({ size: [COLUMNS, 1], float: 32, filter: 'linear' }
       const to = max(one.at.x, one.was.x)
       const here = drift.sample(vec2(one.at.x / size.x, 0.5)).r
       const isMoving = length(one.at - one.was) > 0.5
-      if (isMoving && here > max(0.5, one.at.y - 12)) {
-        const off = max(max(from - 10 - x, x - to - 10), 0)
-        const cut = max(one.at.y - 26, 0) + 1.5 * (sqrt(off * off + 81) - 9)
+      if (isMoving && here > max(0.5, one.at.y - 18)) {
+        const off = max(max(from - 20 - x, x - to - 20), 0)
+        const cut = max(one.at.y - 36, 0) + 1.5 * (sqrt(off * off + 81) - 9)
         if (cut < deep) goal = min(goal, cut)
       }
     }
@@ -373,7 +381,9 @@ const veil = buffer({ scale: 1 / CELL, filter: 'nearest' }, p => {
   const v = cover + shape + 0.68 * smoothstep(0.34, 0.72, streak) + (speck - 0.5) * 0.39
   // The message box breaks the wind for a short way behind it.
   const lee = g.known && row < g.top + 2 ? smoothstep(-14, 0, col - g.left) * smoothstep(g.right + 1, g.right - 1, col) : 0
-  const lit = v - 0.5 * lee
+  // The pointer sweeps a clear path through the storm, which closes again in a second or two.
+  const swept = smoothstep(12, 90, length(airAt(vec2((col + 0.5) * CELL, row * CELL + g.offset))))
+  const lit = v - 0.5 * lee - 1.2 * swept
   return vec4(lit < 0.25 ? 0 : lit > 0.62 ? 1 : 0.5, 0, 0, 1)
 })
 

@@ -1,0 +1,11 @@
+{
+  "name": "claude-code-snow",
+  "owner": { "name": "Nick", "url": "https://github.com/tihomirov-nick" },
+  "plugins": [
+    {
+      "name": "snow-dots",
+      "source": "./plugins/snow-dots",
+      "description": "Dotted snow behind the chat in the Claude desktop app, with storms, drifts and random events."
+    }
+  ]
+}

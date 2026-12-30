@@ -19,7 +19,10 @@ Then open a new session.
 - **A falling star** when Claude finishes a turn that took more than two minutes.
 - **Storms build up.** The same flakes pick up speed and size for seven seconds and more join them. The storm blows for ten seconds, then calms down the way it came. The cursor clears a path through it.
 - **How much snow** is up to you, from 1 to 5. Every event starts from that level.
-- **Trimmings**, all off until you ask: a tree beside the message box, a string of lights along the top, fireworks.
+- **Trimmings**, all off until you ask: a tree beside the message box, a string of lights under the top bar, fireworks.
+- **The tree lights up as you work.** Each day it starts dark. Every turn Claude finishes lights one lamp, and a turn over two minutes lights a larger one. At 40 turns the star on top comes on.
+- **New Year.** At midnight on January 1, your local time, fireworks go up for two minutes, then a round now and then until a quarter past. Open the app a few minutes late and you still get them.
+- **Just ask.** "Put up the tree", "a bit more snow", "launch the fireworks", in any language.
 - **A storm** if the cursor has not moved for five minutes and nothing runs.
 - Snow is dimmed behind the text, so replies stay readable. It follows light and dark mode and rests under Reduce Motion.
 
@@ -31,10 +34,14 @@ Then open a new session.
 | `/snow level 1` to `/snow level 5` | How much snow falls. 3 is the usual |
 | `/snow more`, `/snow less` | One level up or down |
 | `/snow tree on`, `/snow tree off` | A dotted tree in the bottom right corner. A little snow settles on it |
-| `/snow lights on`, `/snow lights off` | A string of lights along the top edge |
+| `/snow tree` | How many lamps are lit today |
+| `/snow lights on`, `/snow lights off` | A string of lights under the top bar |
+| `/snow lights lower`, `/snow lights higher` | Move the string, if the bar covers it or it is too close to the text |
+| `/snow party on`, `/snow party off` | The tree, the lights and snow at level 4. Off brings back what you had |
+| `/snow midnight` | The New Year fireworks now |
 | `/snow fireworks` | One round now |
 | `/snow fireworks on`, `/snow fireworks off` | A round about every minute |
-| `/snow events on`, `/snow events off` | Random and hourly events |
+| `/snow events on`, `/snow events off` | Random and hourly events, and the New Year fireworks |
 | `/snow storm`, `snowfall`, `whirl`, `squall`, `star` | Call one now. Called again, it goes on from where it is |
 | `/snow random` | Call any of them |
 | `/snow drifts` | Grow the drifts in 15 seconds |
@@ -42,9 +49,12 @@ Then open a new session.
 ## Good to know
 
 - It draws in the desktop app only. The terminal shows nothing.
-- It sends nothing anywhere. It stores your settings on your computer: snow on or off, events on or off, the level and the trimmings. An open session keeps its own, a new one reads the last.
+- It sends nothing anywhere. It stores your settings on your computer, and for the tree the date with two numbers: turns finished today and how many of them were long. An open session keeps its own, a new one reads the last.
+- **What the tree counts.** Turns Claude finished with an answer, in every session on this computer that has the plugin, the terminal and scheduled sessions included. It counts even while the tree is off. Turns you stopped and turns that failed do not count, nor do subagents. It never reads or keeps what a chat says. It measures how often Claude answered, not how much you got done.
+- **Asking in words** goes through one small tool that changes the snow alone. Depending on your permission mode, the app asks before Claude uses it. In the terminal it only answers that the snow lives in the desktop app.
+- A show that has begun runs to its end. `/snow off` stops it.
 - The tree needs a free margin of about 80 points to the right of the message box. In a narrower window it waits until there is room.
-- Under Reduce Motion the snow is a still picture without the trimmings.
+- Under Reduce Motion the snow is a still picture without the trimmings, and there are no fireworks.
 - The plugin can't see your keyboard, so a storm may start while you type without moving the cursor.
 
 Inspired by the holiday snow Anthropic hid in Claude in December 2026. This is an independent plugin with its own code, not made or endorsed by Anthropic.

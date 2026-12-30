@@ -9,12 +9,17 @@ const HOOKS = path.join(__dirname, '../plugins/snow-dots/hooks')
 const LAYERS = ['pine', 'flying', 'thrown', 'garland', 'star', 'rounds']
 const CELL = 8.5
 const WINDOW = 1512 * 945
-const look = ({ level = 3, tree = 0, lights = 0, auto = 0, shot = 0 } = {}) => shot + 2 * tree + 4 * lights + 8 * auto + 16 * (level - 1)
+// The packed values, as register.tsx sends them.
+const set = ({ level = 3, tree = 0, lights = 0, auto = 0, hang = 1, quiet = 1, rush = 0, shot = 0, midnight = 0, turns = 0, long = 0 } = {}) => ({
+  look: tree + 2 * lights + 4 * auto + 8 * (level - 1) + 40 * hang,
+  call: quiet + 2 * rush + 4 * shot + 8 * midnight,
+  lamps: (turns * (turns + 1)) / 2 + long,
+})
 
 // A window with snow that has been falling for four seconds.
 const begin = (choices, options = { width: 700, height: 500 }) => {
   const s = load(path.join(HOOKS, 'snow.ts'), options)
-  s.set({ quiet: 1, look: look(choices) })
+  s.set(set(choices))
   const layer = Object.fromEntries(LAYERS.map((name, i) => [name, s.layers[i]]))
   s.go(4)
   return { ...s, layer, draw: name => s.dots(layer[name]) }
@@ -91,8 +96,8 @@ for (const [name, at, seconds] of [['gust', [30, 72, 125], 25], ['heavy', [15, 6
 
 test('the app never hides a layer for covering more than it declares', () => {
   for (const [width, height, px] of [[1512, 945, 0.5], [2560, 1440, 1.33], [520, 800, 0.5]]) {
-    const s = begin({ level: 5, tree: 1, lights: 1, auto: 1 }, { width, height, px })
-    s.set({ gust: 1, heavy: 1, star: 1, look: look({ level: 5, tree: 1, lights: 1, auto: 1, shot: 1 }) })
+    const s = begin({ level: 5, tree: 1, lights: 1, auto: 1, turns: 40, long: 20 }, { width, height, px })
+    s.set({ gust: 1, heavy: 1, star: 1, ...set({ level: 5, tree: 1, lights: 1, auto: 1, shot: 1, midnight: 1, turns: 40, long: 20 }) })
     for (let t = 0; t < 8; t++) {
       s.go(1)
       for (const name of LAYERS) {
@@ -107,7 +112,7 @@ test('five levels, each with more snow, and a change comes slowly', () => {
   const counts = [1, 2, 3, 4, 5].map(level => flakesOf(begin({ level })).length)
   for (let i = 1; i < 5; i++) assert.ok(counts[i] > counts[i - 1] * 1.25, counts.join())
   const s = begin({ level: 1 })
-  const seen = record(s, 3, { 0: { look: look({ level: 5 }) } })
+  const seen = record(s, 3, { 0: set({ level: 5 }) })
   assert.ok(jump(seen, x => x.count) < counts[4] / 5, `jumps by ${jump(seen, x => x.count)} of ${counts[4]}`)
   // A storm starts from the level.
   s.go(3)
@@ -120,18 +125,24 @@ test('five levels, each with more snow, and a change comes slowly', () => {
 test('the trimmings are off until asked for, each on its own', () => {
   const s = begin({}, { width: 1000, height: 700 })
   for (const name of ['pine', 'garland', 'rounds']) assert.equal(s.draw(name).length, 0)
-  s.set({ look: look({ tree: 1 }) })
+  s.set(set({ tree: 1 }))
   s.go(4)
   assert.ok(s.draw('pine').length > 60)
   assert.equal(s.draw('garland').length, 0)
   // The tree keeps clear of the words.
   const edge = s.G.composer[2] * s.G.size[0]
   assert.ok(s.draw('pine').every(d => d.x > edge))
-  s.set({ look: look({ lights: 1 }) })
+  s.set(set({ lights: 1 }))
   s.go(6)
   assert.equal(s.draw('pine').length, 0)
   assert.ok(s.draw('garland').length > 80)
-  assert.ok(s.draw('garland').every(d => d.y > s.G.size[1] - 60))
+  // They hang under the app's bar, 49 points at most, and close to it.
+  assert.ok(s.draw('garland').every(d => d.y + d.a[0] < s.G.size[1] - 49 && d.y > s.G.size[1] - 120))
+  s.set(set({ lights: 1, hang: 4 }))
+  const before = s.draw('garland')[0].y
+  s.go(5)
+  assert.ok(s.draw('garland')[0].y < before - 30)
+  s.set(set({ lights: 1 }))
   assert.equal(s.draw('rounds').length, 0)
 })
 
@@ -149,7 +160,7 @@ test('lights glimmer slowly', () => {
 
 test('one round of fireworks, or rounds by themselves', () => {
   const s = begin()
-  s.set({ look: look({ shot: 1 }) })
+  s.set(set({ shot: 1 }))
   const lit = []
   for (let i = 0; i < 20; i++) { s.go(0.5); lit.push(s.draw('rounds').length) }
   assert.ok(Math.max(...lit) > 60)
@@ -162,7 +173,7 @@ test('one round of fireworks, or rounds by themselves', () => {
 
 test('a storm leaves the drifts alone, and the pointer clears a path in it', () => {
   const s = begin()
-  s.set({ rush: 1 })
+  s.set(set({ rush: 1 }))
   s.go(15)
   const drift = s.buffers.find(b => b.w === 512)
   const deep = () => drift.d.reduce((sum, x, i) => (i % 4 ? sum : sum + x), 0)
@@ -183,6 +194,96 @@ test('Reduce Motion: a still picture, and no fireworks', () => {
   assert.ok(!/animation|<animate|@keyframes/.test(fs.readFileSync(path.join(HOOKS, 'still.ts'), 'utf8')))
   const s = begin({ tree: 1, lights: 1 })
   s.G.still = 1
-  s.set({ look: look({ tree: 1, lights: 1, shot: 1 }) })
+  s.set(set({ tree: 1, lights: 1, shot: 1 }))
   for (let i = 0; i < 6; i++) { s.go(1); assert.equal(s.draw('rounds').length, 0) }
+})
+
+test('nothing flies up under the bar: fireworks and falling stars', () => {
+  for (const [width, height] of [[1512, 945], [520, 800], [1000, 420]]) {
+    const s = begin({}, { width, height })
+    s.set({ ...set({ shot: 1, midnight: 1 }), star: 1 })
+    for (let i = 0; i < 24; i++) {
+      s.go(0.5)
+      for (const name of ['rounds', 'star']) assert.ok(s.draw(name).every(d => d.y < height - 44), `${name} at ${width}x${height}`)
+    }
+  }
+})
+
+const lampsOn = s => s.draw('pine').filter(d => d.id >= 19 * 27)
+
+test('each turn lights one more lamp, a long one a larger lamp, the star comes last', () => {
+  const s = begin({ tree: 1 }, { width: 1100, height: 800 })
+  s.go(2)
+  // Dark at first, but there to be seen.
+  assert.equal(lampsOn(s).length, 0)
+  assert.ok(s.draw('pine').length > 150)
+  let last = new Set()
+  for (const [turns, long] of [[1, 0], [2, 0], [3, 1], [20, 4], [39, 9]]) {
+    s.set(set({ tree: 1, turns, long }))
+    // Each comes slowly.
+    let least = 1
+    const known = new Map(lampsOn(s).map(d => [d.id, d.a[1]]))
+    for (let i = 0; i < 15; i++) {
+      s.step()
+      for (const d of lampsOn(s)) {
+        least = Math.min(least, 1 - (d.a[1] - (known.get(d.id) ?? 0)))
+        known.set(d.id, d.a[1])
+      }
+    }
+    assert.ok(least > 0.5)
+    s.go(6)
+    const on = lampsOn(s)
+    assert.equal(on.length, turns)
+    assert.equal(on.filter(d => d.a[0] > 2.5).length, long)
+    assert.equal(new Set(on.map(d => `${d.x},${d.y}`)).size, turns)
+    // What was lit stays lit.
+    for (const id of last) assert.ok(on.some(d => d.id === id))
+    last = new Set(on.map(d => d.id))
+  }
+  const star = () => s.draw('pine').find(d => d.id < 19 * 27 && d.y === Math.max(...s.draw('pine').map(q => q.y)))
+  assert.ok(star().a[0] < 1.6)
+  s.set(set({ tree: 1, turns: 40, long: 9 }))
+  let most = 0
+  for (let i = 0; i < 120; i++) { s.step(); most = Math.max(most, star().a[0]) }
+  s.go(3)
+  assert.ok(star().a[0] > 2.4 && most > star().a[0] + 0.3, `${star().a[0]}, at most ${most}`)
+  // A new day.
+  s.set(set({ tree: 1 }))
+  s.go(12)
+  assert.equal(lampsOn(s).length, 0)
+  assert.ok(star().a[0] < 1.6)
+})
+
+test('what the day has lit is there when a session opens, with no blink of the star', () => {
+  const s = begin({ tree: 1, turns: 40, long: 3 }, { width: 1100, height: 800 })
+  assert.equal(lampsOn(s).length, 39)
+  assert.ok(Math.max(...s.draw('pine').map(d => d.a[0])) < 2.75)
+})
+
+test('the midnight show lasts two minutes, calls no storm of light and goes on if called again', () => {
+  const s = begin()
+  s.set(set({ midnight: 1 }))
+  let dark = 0, most = 0
+  for (let t = 1; t <= 118; t++) {
+    if (t === 30) s.set(set({ midnight: 0 }))
+    s.go(1)
+    const now = s.draw('rounds').length
+    most = Math.max(most, now)
+    if (t > 3 && now === 0) dark++
+  }
+  assert.ok(dark < 6, `${dark} dark seconds`)
+  assert.ok(most <= 8 * 72, `${most} dots`)
+  s.go(6)
+  assert.equal(s.draw('rounds').length, 0)
+})
+
+test('a party in a storm keeps every layer', () => {
+  const s = begin({ level: 4, tree: 1, lights: 1, turns: 25, long: 5 }, { width: 1512, height: 945 })
+  const least = flakesOf(s).length
+  s.set({ gust: 1, ...set({ level: 4, tree: 1, lights: 1, turns: 25, long: 5, midnight: 1 }) })
+  for (let t = 0; t < 10; t++) {
+    s.go(2.4)
+    assert.ok(flakesOf(s).length > least * 0.9)
+    for (const name of LAYERS) assert.ok(s.covers(s.layer[name]) < s.layer[name].o.cover * WINDOW * 0.95, name)
+  }
 })

@@ -33,14 +33,27 @@ const STAR_FOR = 1.7
 const ROUND_FOR = 7.2
 const SHELLS = 5
 const SPARKS = 72
+// The midnight show: ten shells that take turns, each up again every five seconds, for two minutes.
+const SHOW_FOR = 120
+const SHOW_SHELLS = 10
+const SHOW_EVERY = 5
+// The app's own bar lies over the top of the window: 45 to 49 points. It tells a scene the window and the message box
+// alone, so the room for the bar is set here.
+const BAR = 49
+// The tree is full at 40 turns: 39 lamps, then the star.
+const LAMPS_FULL = 40
+const SLOTS = 39
 const RUSH_FOR = 14
 
-// quiet: 1 while no turn runs. The next six each call one event when they flip: rush grows the drifts in seconds, gust is
-// a storm, heavy a thick snowfall, whirl a whirlwind that crosses the window, blast a squall, star a falling star.
-// look packs the choices, as a shader takes 8 values at most: shot + 2 tree + 4 lights + 8 fireworks + 16 (level - 1).
-// A flip of shot calls one round of fireworks.
+// A shader takes 8 values at most, so some hold several things, each a whole number:
+// gust is a storm, heavy a thick snowfall, whirl a whirlwind that crosses the window, blast a squall, star a falling star.
+// Each calls its event when it flips.
+// call: quiet + 2 rush + 4 shot + 8 midnight. quiet is 1 while no turn runs. The others call when they flip: rush grows the
+// drifts in seconds, shot is a round of fireworks, midnight the long show.
+// look: tree + 2 lights + 4 fireworks by themselves + 8 (level - 1) + 40 (how low the lights hang, 0 to 4).
+// lamps: what the day's turns have lit on the tree. With n turns, m of them long, it is n (n + 1) / 2 + m.
 const mood = values({
-  quiet: [0, 1], rush: [0, 1], gust: [0, 1], heavy: [0, 1], whirl: [0, 1], blast: [0, 1], star: [0, 1], look: [0, 79],
+  gust: [0, 1], heavy: [0, 1], whirl: [0, 1], blast: [0, 1], star: [0, 1], call: [0, 15], look: [0, 199], lamps: [0, 860],
 })
 
 const rnd = (a: number, b: number): number => {
@@ -99,9 +112,11 @@ const again = (t: number, c: Course): number =>
 // 0: still seconds, storm clock, the last `gust`, 1 if the storm was called. 1: quiet seconds, amount of snow, seconds
 // since the last storm began, always 1. 2: level from -2 to 2, tree, lights, fireworks by themselves. For heavy, whirl,
 // blast and star in turn: 3 is seconds since each was called, 4 the flips last seen, 5 a number from chance drawn at the
-// call. 6: seconds since the drifts were rushed, and the last `rush`. 7: `look` a frame ago, the choices as last read or
-// -1 before that, snow on the branches. 8: two rounds of fireworks, the seconds since each began and its seed.
-const sky: Buffer = buffer({ size: [9, 1], float: 32, filter: 'nearest' }, p => {
+// call. 6: seconds since the drifts were rushed. 7: `look` a frame ago, the choices as last read or -1 before that, snow
+// on the branches, how low the lights hang. 8: two rounds of fireworks, the seconds since each began and its seed. 9: `call`
+// and `lamps` a frame ago, each followed by what was last read. 10: lamps lit by turns, by long ones, the star, seconds
+// since it was lit. 11: seconds since the midnight show began, and its seed.
+const sky: Buffer = buffer({ size: [12, 1], float: 32, filter: 'nearest' }, p => {
   const a = sky.at(vec2(0, 0))
   const b = sky.at(vec2(1, 0))
   const cell = p.cell.x
@@ -111,22 +126,50 @@ const sky: Buffer = buffer({ size: [9, 1], float: 32, filter: 'nearest' }, p => 
   if (first || b.w < 0.5) {
     if (cell < 0.5) return vec4(0, NONE, mood.gust, 0)
     if (cell < 1.5) return vec4(0, 0, 999, 1)
-    if (cell < 2.5) return vec4(floor(floor(mood.look + 0.5) / 16) - 2, 0, 0, 0)
+    if (cell < 2.5) return vec4(levelOf(floor(mood.look + 0.5)), 0, 0, 0)
     if (cell < 3.5) return vec4(999)
     if (cell < 4.5) return vec4(mood.heavy, mood.whirl, mood.blast, mood.star)
     if (cell < 5.5) return vec4(0.5)
-    if (cell < 6.5) return vec4(999, mood.rush, 0, 0)
-    if (cell < 7.5) return vec4(mood.look, -1, 0.3, 0)
-    return vec4(999, 999, 0, 0)
+    if (cell < 6.5) return vec4(999, 0, 0, 0)
+    if (cell < 7.5) return vec4(mood.look, -1, 0.3, floor(floor(mood.look + 0.5) / 40))
+    if (cell < 8.5) return vec4(999, 999, 0, 0)
+    if (cell < 9.5) return vec4(mood.call, -1, mood.lamps, -1)
+    return cell < 10.5 ? vec4(0, 0, 0, 999) : vec4(999, 0, 0, 0)
+  }
+  if (cell > 10.5) {
+    return isFlipped(8) && old.x > SHOW_FOR ? vec4(0, floor(time * 30), 0, 0) : vec4(min(old.x + dt, 999), old.y, 0, 0)
+  }
+  if (cell > 9.5) {
+    const read = sky.at(vec2(9, 0)).w
+    if (read < 0) return old
+    const n = floor((sqrt(8 * read + 1) - 1) / 2)
+    const long = read - (n * (n + 1)) / 2
+    const isFull = n >= LAMPS_FULL ? 1 : 0
+    const goal = vec2(min(n, SLOTS) - min(long, SLOTS), min(long, SLOTS))
+    // What was lit before this session is there at once. Later each lamp takes a second or so, and a new day puts all out.
+    if (old.w > 900) return vec4(goal, isFull, 899)
+    const far = vec2(goal - old.xy)
+    const most = dt * max(0.8, length(far) / 1.2)
+    const isLit = isFull > 0.5 && old.z === 0
+    return vec4(
+      old.x + clamp(far.x, -most, most),
+      old.y + clamp(far.y, -most, most),
+      clamp(old.z + (isFull > 0.5 ? dt : -dt) / 1.5, 0, 1),
+      isLit ? 0 : min(old.w + dt, 899),
+    )
+  }
+  if (cell > 8.5) {
+    return vec4(
+      mood.call, isAtRest(mood.call, old.x) ? floor(mood.call + 0.5) : old.y,
+      mood.lamps, isAtRest(mood.lamps, old.z) ? floor(mood.lamps + 0.5) : old.w,
+    )
   }
   if (cell > 7.5) {
-    // The app eases values, so a flip shows up in the choices once `look` has come to rest.
-    const was = sky.at(vec2(7, 0))
-    const isCalled = was.y >= 0 && isAtRest(was.x) && mod(floor(mood.look + 0.5), 2) !== mod(was.y, 2)
+    const isCalled = isFlipped(4)
     // By themselves: once in each 70 seconds, at a moment from chance.
     const turn = floor(time / 70)
     const at = turn * 70 + 8 + 50 * rnd(turn, 71)
-    const isDue = sky.at(vec2(2, 0)).w > 0.5 && time >= at && time - dt < at
+    const isDue = sky.at(vec2(2, 0)).w > 0.5 && time >= at && time - dt < at && sky.at(vec2(11, 0)).x > SHOW_FOR
     const isFirst = old.x >= old.y
     const isFree = max(old.x, old.y) > ROUND_FOR
     const isOn = (isCalled || isDue) && isFree
@@ -141,10 +184,15 @@ const sky: Buffer = buffer({ size: [9, 1], float: 32, filter: 'nearest' }, p => 
   if (cell > 6.5) {
     const storm = swell(a.y, STORM)
     const full = 0.45 + 0.1 * sky.at(vec2(2, 0)).x + 0.4 * max(storm, eventsNow().heavy)
-    return vec4(mood.look, isAtRest(old.x) ? floor(mood.look + 0.5) : old.y, old.z + (full - old.z) * (1 - exp(-dt / 14)), 0)
+    const low = floor(max(choices, 0) / 40)
+    return vec4(
+      mood.look, isAtRest(mood.look, old.x) ? floor(mood.look + 0.5) : old.y,
+      old.z + (full - old.z) * (1 - exp(-dt / 14)),
+      choices < 0 ? old.w : old.w + clamp(low - old.w, -dt * 2.5, dt * 2.5),
+    )
   }
   if (cell > 5.5) {
-    return abs(mood.rush - old.y) > 0.5 ? vec4(0, mood.rush, 0, 0) : vec4(min(old.x + dt, 999), old.y, 0, 0)
+    return vec4(isFlipped(2) ? 0 : min(old.x + dt, 999), 0, 0, 0)
   }
   if (cell > 2.5) {
     const since = sky.at(vec2(3, 0))
@@ -177,17 +225,17 @@ const sky: Buffer = buffer({ size: [9, 1], float: 32, filter: 'nearest' }, p => 
   if (cell > 1.5) {
     if (choices < 0) return old
     const slow = 1 - exp(-dt / 0.9)
-    const level = floor(choices / 16) - 2
+    const level = levelOf(choices)
     return vec4(
       old.x + (level - old.x) * slow,
-      old.y + (mod(floor(choices / 2), 2) - old.y) * slow,
-      old.z + (mod(floor(choices / 4), 2) - old.z) * slow,
-      mod(floor(choices / 8), 2),
+      old.y + (bitOf(choices, 1) - old.y) * slow,
+      old.z + (bitOf(choices, 2) - old.z) * slow,
+      bitOf(choices, 4),
     )
   }
   let moved = false
   for (const one of pointers) if (one.gone <= 0 && length(one.at - one.was) > 0.5) moved = true
-  const isStill = !moved && mood.quiet > 0.5
+  const isStill = !moved && isQuiet()
   const calm = isStill ? a.x + dt : 0
   const isCalled = abs(mood.gust - a.z) > 0.5
   const due = calm > STORM_AFTER && b.z > STORM_EVERY && a.y >= STORM.end
@@ -201,10 +249,25 @@ const sky: Buffer = buffer({ size: [9, 1], float: 32, filter: 'nearest' }, p => 
     const t = isLeft ? STORM.end - (min(a.y, STORM.up) / STORM.up) * (STORM.end - STORM.down) : a.y
     return vec4(calm, t + dt, a.z, a.w)
   }
-  return vec4(mood.quiet > 0.5 ? b.x + dt : 0, min(b.y + dt / 1.5, 1), isCalled || due ? 0 : b.z + dt, 1)
+  return vec4(isQuiet() ? b.x + dt : 0, min(b.y + dt / 1.5, 1), isCalled || due ? 0 : b.z + dt, 1)
 })
-function isAtRest(last: number): boolean {
-  return abs(mood.look - last) < 0.01 && abs(mood.look - floor(mood.look + 0.5)) < 0.1
+// The app eases a value to what the mod sent, so a whole number counts once the value has come to rest on it.
+function isAtRest(value: number, last: number): boolean {
+  return abs(value - last) < 0.01 && abs(value - floor(value + 0.5)) < 0.1
+}
+function bitOf(n: number, bit: number): number {
+  return mod(floor(n / bit), 2)
+}
+function levelOf(look: number): number {
+  return mod(floor(look / 8), 5) - 2
+}
+function isFlipped(bit: number): boolean {
+  const was = sky.at(vec2(9, 0))
+  return was.y >= 0 && isAtRest(mood.call, was.x) && bitOf(floor(mood.call + 0.5), bit) !== bitOf(was.y, bit)
+}
+function isQuiet(): boolean {
+  const read = sky.at(vec2(9, 0)).y
+  return read < 0 || bitOf(read, 1) > 0.5
 }
 // The storm, 0 to 1. It swells for seven seconds, blows for ten and calms for seven and a half.
 const stormNow = (): number => swell(sky.at(vec2(0, 0)).y, STORM)
@@ -302,7 +365,7 @@ const drift: Buffer = buffer({ size: [COLUMNS, 1], float: 32, filter: 'linear' }
   const isRushed = sky.at(vec2(6, 0)).x < RUSH_FOR
   const isGrowing = c.x > DRIFT_AFTER || isRushed
   let deep = old.r
-  if (mood.quiet < 0.5) deep = deep * exp(-dt / 4)
+  if (!isQuiet()) deep = deep * exp(-dt / 4)
   else if (isGrowing) {
     const rate = isRushed ? 1 / 4 : 1 / 1080 + 0.05 * force
     deep = deep + max(fullAt(x) - deep, 0) * (1 - exp(-dt * rate))
@@ -507,26 +570,36 @@ const lamp = (n: number): vec3 => {
 const glimmer = (id: number): number => 0.68 + 0.32 * sin(time * (0.7 + 0.55 * rnd(id, 61)) + 6.28 * rnd(id, 62))
 
 const pine = shapes(
-  { count: 1, instances: 19 * 27, cover: 0.05, draw: 'points' },
+  { count: 1, instances: 19 * 27 + SLOTS, cover: 0.06, draw: 'points' },
   (vertex, instance) => {
     const tree = treeNow()
-    const h = floor(instance / 19)
-    const dx = instance - h * 19 - 9
+    const lit = sky.at(vec2(10, 0))
+    const slot = instance - 19 * 27
+    const isLamp = slot >= 0
+    // A lamp has its place on the tree for good. Short turns light them from the first up, long ones from the last down.
+    const spot = fract(slot * 0.6517 + 0.31)
+    const lampAt = 2 + floor((tree.high - 4) * (1 - sqrt(1 - 0.96 * spot)))
+    const lampIn = max(treeWide(tree.half, tree.high, lampAt) - 0.75, 0)
+    const h = isLamp ? lampAt : floor(instance / 19)
+    const dx = isLamp ? floor((fract(slot * 0.7186 + 0.17) * 2 - 1) * lampIn + 0.5) : instance - h * 19 - 9
+    const small = clamp(lit.x - slot, 0, 1)
+    const large = clamp(lit.y - (SLOTS - 1 - slot), 0, 1)
     const wide = treeWide(tree.half, tree.high, h)
-    const isTop = dx === 0 && h === tree.high
+    const isTop = !isLamp && dx === 0 && h === tree.high
     const isIn = abs(dx) <= wide + 0.25
     // Snow lies where a branch has nothing over it.
     const isOpen = isIn && h > 1 && abs(dx) > treeWide(tree.half, tree.high, h + 1) + 0.25
-    const chance = rnd(instance, 51)
-    const isSnowy = isOpen && chance < sky.at(vec2(7, 0)).z * 1.1
-    const isLamp = !isOpen && h > 2 && chance > 0.88
+    const isSnowy = isOpen && rnd(instance, 51) < sky.at(vec2(7, 0)).z * 1.1
     const needle = mix(vec3(0.36, 0.5, 0.41), vec3(0.36, 0.53, 0.43), isLight())
     const wood = vec3(0.5, 0.42, 0.34)
-    const lit = isTop || isLamp
-    const color = vec3(isTop ? lamp(0) : isLamp ? lamp(rnd(instance, 52)) : isSnowy ? ink() : h < 2 ? wood : needle)
-    const r = isTop ? 2.5 : isLamp ? 1.9 : isSnowy ? LARGE + 0.1 : 1.15 + 0.3 * rnd(instance, 53)
-    const solid = isTop ? 0.95 : isLamp ? glimmer(instance) : isSnowy ? 1 : 0.8
-    const dot = dotAt(tree.at + dx, h, r, solid * tree.on, color, lit ? (isTop ? 7 : 4.5) : 0)
+    // The star comes last, with one slow swell of light.
+    const swell = smoothstep(0, 1.6, lit.w) * smoothstep(4.2, 1.8, lit.w)
+    const color = vec3(isLamp ? lamp(rnd(slot, 52)) : isTop ? mix(ink(), lamp(0), lit.z) : isSnowy ? ink() : h < 2 ? wood : needle)
+    const full = clamp((lit.x + lit.y) / SLOTS, 0, 1)
+    const r = isTop ? 1.4 + 1.1 * lit.z + 0.7 * swell : isLamp ? (large > 0 ? 2.7 : 1.9) : isSnowy ? LARGE + 0.1 : 1.15 + 0.3 * rnd(instance, 53)
+    const solid = isTop ? 0.6 + 0.35 * lit.z : isLamp ? glimmer(slot) * max(small, large) : isSnowy ? 1 : 0.7 + 0.1 * full
+    const glow = isTop ? (7 + 4 * swell) * step(0.01, lit.z) : isLamp ? (large > 0 ? 7 : 4.5) : 0
+    const dot = dotAt(tree.at + dx, h, r, solid * tree.on, color, glow)
     return { at: dot.at, size: dot.size, a: dot.a, b: dot.b, hide: dot.hide || !(isIn || isTop) }
   },
   spot => disc(spot.a, spot.b.rgb, spot.coord, spot.px),
@@ -574,7 +647,8 @@ const thrown = shapes(
   spot => disc(spot.a, spot.b.rgb, spot.coord, spot.px),
 )
 
-// A string of lights along the top edge: a wire of fine dots in even swags, and a lamp under every fourth.
+// A string of lights under the app's bar: a wire of fine dots in even swags, and a lamp under every fourth.
+const topRow = (): number => floor((size.y - BAR - 9 - 14 * (sky.at(vec2(7, 0)).w - 1) - grid().offset) / CELL)
 const WIRE = 440
 const LAMPS = 110
 const garland = shapes(
@@ -585,8 +659,8 @@ const garland = shapes(
     const col = isLamp ? (instance - WIRE) * 4 + 2 : instance
     const swags = max(floor(g.cols / 24 + 0.5), 1)
     const along = fract((col / g.cols) * swags) * 2 - 1
-    const row = floor(g.rows - 1.6 - 3.6 * (1 - along * along) + 0.5) - (isLamp ? 1 : 0)
-    const solid = isLamp ? glimmer(instance) * dimAt(col, 0.3) : 0.5 * dimAt(col, 0.4)
+    const row = topRow() - floor(3.6 * (1 - along * along) + 0.5) - (isLamp ? 1 : 0)
+    const solid = isLamp ? glimmer(instance) * dimAt(col, 0.6) : 0.5 * dimAt(col, 0.6)
     const color = vec3(isLamp ? lamp(fract((instance - WIRE) * 0.381)) : ink())
     const dot = dotAt(col, row, isLamp ? 2.1 : 0.9, solid * chosen().z, color, isLamp ? 5.5 : 0)
     return { at: dot.at, size: dot.size, a: dot.a, b: dot.b, hide: dot.hide || col > g.cols }
@@ -603,7 +677,7 @@ const star = shapes(
     const side = event.from < 0.5 ? 1 : -1
     const run = event.star * 760 - instance * CELL * 0.95
     const x = size.x * (0.5 - side * (0.2 + 0.25 * fract(event.from * 7))) + side * run * 0.89
-    const y = size.y * 0.97 - run * 0.45
+    const y = min(size.y * 0.97, size.y - BAR - 9) - run * 0.45
     const glow = (1 - instance / TAIL) * smoothstep(STAR_FOR, STAR_FOR - 0.6, event.star)
     const dot = dotAt(floor(x / CELL), rowAt(y), instance < 5 ? LARGE : SMALL, 0.9 * glow, ink(), 0)
     return { at: dot.at, size: dot.size, a: dot.a, b: dot.b, hide: event.star > STAR_FOR || run < 0 || dot.hide }
@@ -611,21 +685,29 @@ const star = shapes(
   spot => disc(spot.a, spot.b.rgb, spot.coord, spot.px),
 )
 
-// Fireworks: each shell climbs for a second as a short trail, opens into a ball of dots, sinks a little and goes out.
+// Fireworks: two rounds of five shells and the ten of the midnight show, all kept under the bar. Each shell climbs for a second as a short trail, opens into a ball of dots, sinks a little and goes out.
 const rounds = shapes(
-  { count: 1, instances: 2 * SHELLS * SPARKS, cover: 0.04, draw: 'points' },
+  { count: 1, instances: (2 * SHELLS + SHOW_SHELLS) * SPARKS, cover: 0.1, draw: 'points' },
   (vertex, instance) => {
     const f = sky.at(vec2(8, 0))
     const shell = floor(instance / SPARKS)
     const id = instance - shell * SPARKS
     const isSecond = shell >= SHELLS
-    const n = isSecond ? shell - SHELLS : shell
-    const seed = (isSecond ? f.w : f.z) + n * 17
-    const t = (isSecond ? f.y : f.x) - n * 0.85 - 0.45 * rnd(seed, 81)
+    const n = mod(shell, SHELLS)
+    const show = sky.at(vec2(11, 0))
+    const isShow = shell >= 2 * SHELLS
+    const turn = shell - 2 * SHELLS
+    const began = show.x - turn * (SHOW_EVERY / SHOW_SHELLS)
+    const lap = max(floor(began / SHOW_EVERY), 0)
+    const isOver = isShow && (show.x > SHOW_FOR || lap * SHOW_EVERY + turn * (SHOW_EVERY / SHOW_SHELLS) > SHOW_FOR - 4)
+    const base = isShow ? show.y + lap * 5 : isSecond ? f.w : f.z
+    const seed = isShow ? show.y + lap * 211 + turn * 17 : base + n * 17
+    const t = isShow ? began - lap * SHOW_EVERY - 0.3 * rnd(seed, 81) : (isSecond ? f.y : f.x) - n * 0.85 - 0.45 * rnd(seed, 81)
     // They take turns, left and right of the middle.
-    const side = mod(n + floor(rnd(isSecond ? f.w : f.z, 80) * 2), 2) < 0.5 ? -1 : 1
-    const x = size.x * (0.5 + side * (0.12 + 0.28 * rnd(seed, 82)))
-    const top = size.y * (0.6 + 0.24 * rnd(seed, 83))
+    const side = mod(n + floor(rnd(base, 80) * 2), 2) < 0.5 ? -1 : 1
+    const x = size.x * (0.5 + side * ((isShow ? 0.05 : 0.12) + (isShow ? 0.36 : 0.28) * rnd(seed, 82)))
+    const spread = min((isShow ? 0.21 : 0.17) * min(size.x, size.y), isShow ? 185 : 150) * (0.8 + 0.4 * rnd(seed, 85))
+    const top = min(size.y * ((isShow ? 0.5 : 0.6) + (isShow ? 0.34 : 0.24) * rnd(seed, 83)), size.y - BAR - spread)
     const isUp = t < 1
     const climb = clamp(t - id * 0.04, 0, 1)
     // Every second ray is a short one. The dots of a ray follow one another out.
@@ -634,15 +716,15 @@ const rounds = shapes(
     const open = max(t - 1, 0)
     const out = 1 - exp(-2.4 * max(open - nth * 0.075, 0))
     const angle = (ray + 0.3 * rnd(seed, ray + 90)) * 0.5236 + 6.28 * rnd(seed, 84)
-    const reach = min(0.17 * min(size.x, size.y), 150) * (0.8 + 0.4 * rnd(seed, 85)) * (mod(ray, 2) < 0.5 ? 1 : 0.6) * out
+    const reach = spread * (mod(ray, 2) < 0.5 ? 1 : 0.6) * out
     const atX = isUp ? x : x + reach * cos(angle)
     const atY = isUp ? top * (1 - (1 - climb) * (1 - climb)) : top + reach * sin(angle) - 18 * open * open
     const rising = id < 6 ? 0.75 * (1 - id / 6) * smoothstep(0, 0.2, t) : 0
     const solid = isUp ? rising : (1 - 0.13 * nth) * smoothstep(0, 0.25, open) * smoothstep(1.9, 0.7, open)
     const col = floor(atX / CELL)
     const color = vec3(isUp ? ink() : lamp(fract(rnd(seed, 86) + (mod(ray, 2) < 0.5 ? 0 : 0.4))))
-    const dot = dotAt(col, rowAt(atY), nth < 1.5 ? LARGE + 0.2 : 1.3, solid * dimAt(col, 0.3), color, 0)
-    return { at: dot.at, size: dot.size, a: dot.a, b: dot.b, hide: dot.hide || t < 0 || open > 1.9 || still > 0.5 }
+    const dot = dotAt(col, rowAt(atY), nth < 1.5 ? LARGE + 0.2 : 1.3, solid * dimAt(col, isShow ? 0.12 : 0.3), color, 0)
+    return { at: dot.at, size: dot.size, a: dot.a, b: dot.b, hide: dot.hide || isOver || t < 0 || open > 1.9 || still > 0.5 }
   },
   spot => disc(spot.a, spot.b.rgb, spot.coord, spot.px),
 )

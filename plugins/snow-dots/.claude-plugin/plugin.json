@@ -1,6 +1,6 @@
 {
   "name": "snow-dots",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Dotted snow behind the chat in the Claude desktop app. The pointer stirs it, drifts pile up while nothing runs, and storms, whirlwinds and falling stars come by chance and on the hour. Five levels of snow, lights, fireworks, and a tree that lights up as Claude works.",
   "author": { "name": "Nick", "url": "https://github.com/tihomirov-nick" },
   "license": "MIT"

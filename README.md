@@ -17,7 +17,7 @@ Then open a new session.
 - **Events by chance**, every 4 to 12 minutes: heavy snowfall, a whirlwind, a squall, a falling star or a storm.
 - **Events by the clock.** A storm on the hour, a snowfall at half past.
 - **A falling star** when Claude finishes a turn that took more than two minutes.
-- **Storms build up.** The same flakes pick up speed and size for seven seconds and more join them. The storm blows for ten seconds, then calms down the way it came. The cursor clears a path through it.
+- **Storms build up.** Snow keeps falling while a storm thickens over it for seven seconds, in banks and streaks. It blows for ten seconds, then thins out the way it came. The cursor clears a path through it.
 - **How much snow** is up to you, from 1 to 5. Every event starts from that level.
 - **Trimmings**, all off until you ask: a tree beside the message box, a string of lights under the top bar, fireworks.
 - **The tree lights up as you work.** Each day it starts dark. Every turn Claude finishes lights one lamp, and a turn over two minutes lights a larger one. At 40 turns the star on top comes on.
@@ -63,10 +63,10 @@ Inspired by the holiday snow Anthropic hid in Claude in December 2026. This is a
 
 ```bash
 claude plugin test plugins/snow-dots
-npm install --no-save typescript && node --test tests/
+npm install --no-save typescript@5 && node --test tests/
 ```
 
-The second plays the shader on the CPU and checks that no flake goes missing in a storm. It takes a few minutes.
+The second plays the shader on the CPU. It checks that no flake goes missing in a storm and that no storm ripples more than that of 1.0.2. It takes ten minutes or more.
 
 ## License
 

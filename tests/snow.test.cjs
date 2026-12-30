@@ -3,28 +3,8 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
-const { load } = require('./sim.cjs')
+const { HOOKS, LAYERS, CELL, WINDOW, set, begin, flakesOf } = require('./play.cjs')
 
-const HOOKS = path.join(__dirname, '../plugins/snow-dots/hooks')
-const LAYERS = ['pine', 'flying', 'thrown', 'garland', 'star', 'rounds']
-const CELL = 8.5
-const WINDOW = 1512 * 945
-// The packed values, as register.tsx sends them.
-const set = ({ level = 3, tree = 0, lights = 0, auto = 0, hang = 1, quiet = 1, rush = 0, shot = 0, midnight = 0, turns = 0, long = 0 } = {}) => ({
-  look: tree + 2 * lights + 4 * auto + 8 * (level - 1) + 40 * hang,
-  call: quiet + 2 * rush + 4 * shot + 8 * midnight,
-  lamps: (turns * (turns + 1)) / 2 + long,
-})
-
-// A window with snow that has been falling for four seconds.
-const begin = (choices, options = { width: 700, height: 500 }) => {
-  const s = load(path.join(HOOKS, 'snow.ts'), options)
-  s.set(set(choices))
-  const layer = Object.fromEntries(LAYERS.map((name, i) => [name, s.layers[i]]))
-  s.go(4)
-  return { ...s, layer, draw: name => s.dots(layer[name]) }
-}
-const flakesOf = s => s.draw('flying').filter(d => d.id % 3 === 0 && d.a[1] > 0.05)
 const total = dots => dots.reduce((sum, d) => sum + d.a[1], 0)
 // How far each flake has gone, in cells, by its own count, whatever the window's edges do.
 const gone = s => Float32Array.from(s.buffers.find(b => b.w === 1800).d)
@@ -43,31 +23,51 @@ const record = (s, seconds, calls = {}) => {
     const before = gone(s)
     // Five frames hold two beats exactly.
     s.go(1 / 6)
-    const f = flakesOf(s)
-    seen.push({ count: f.length, light: total(f), large: f.filter(d => d.a[0] > 1.3).length, ids: new Set(f.map(d => d.id)), pace: pace(before, gone(s)), storm: s.buffers[0].d[1] })
+    seen.push({ count: flakesOf(s).length, light: s.cells().sum, pace: pace(before, gone(s)) })
   }
   return seen
 }
 const jump = (seen, of) => Math.max(...seen.slice(1).map((x, i) => Math.abs(of(x) - of(seen[i]))))
 
-test('in a storm the same flakes speed up, and none of them ever goes missing', () => {
+test('a storm swells over the falling snow and thins out again, and the snow never goes missing', () => {
   const s = begin()
   const calm = record(s, 1)
-  const least = Math.min(...calm.map(x => x.count))
+  const least = Math.min(...calm.map(x => x.light))
   const seen = record(s, 16.5, { 0: { gust: 1 } })
-  const peak = Math.max(...seen.map(x => x.count))
-  assert.ok(Math.min(...seen.map(x => x.count)) >= least * 0.94, `least ${Math.min(...seen.map(x => x.count))} of ${least}`)
-  assert.ok(peak > least * 3, `peak ${peak} of ${least}`)
-  // No more than a twelfth of the peak comes or goes in a sixth of a second.
-  assert.ok(jump(seen, x => x.count) < peak / 12, `count jumps by ${jump(seen, x => x.count)}`)
+  const light = seen.map(x => x.light)
+  const peak = Math.max(...light)
+  assert.ok(Math.min(...light) >= least * 0.9, `least ${Math.min(...light)} of ${least}`)
+  assert.ok(peak > least * 10, `peak ${peak} of ${least}`)
+  // It takes its time both ways: no more than a ninth of the peak comes or goes in a sixth of a second.
+  assert.ok(jump(seen, x => x.light) < peak / 9, `light jumps by ${jump(seen, x => x.light)} of ${peak}`)
   assert.ok(jump(seen, x => x.pace.x) < 0.45, `wind jumps by ${jump(seen, x => x.pace.x)}`)
   assert.ok(jump(seen, x => x.pace.y) < 0.12, `fall jumps by ${jump(seen, x => x.pace.y)}`)
-  const top = Math.max(...seen.map(x => -x.pace.x))
-  assert.ok(top > 3, `wind reaches ${top}`)
-  assert.ok(Math.max(...seen.map(x => x.large / x.count)) > (calm[0].large / calm[0].count) * 1.5)
+  // It shows before its fourth second, and has gone by its end.
+  assert.ok(light[21] > least * 1.5, `${light[21]} of ${least}`)
+  assert.ok(light.at(-1) < least * 1.6)
   // The strength of the wind: up for seven seconds, ten at its height, then down.
+  const top = Math.max(...seen.map(x => -x.pace.x))
+  assert.ok(top > 2.2, `wind reaches ${top}`)
   const strong = seen.filter(x => -x.pace.x > top * 0.95).length / 6
   assert.ok(strong > 9 && strong < 14, `at its height for ${strong} s`)
+})
+
+test('not one flake goes missing in any frame of a storm: its cell is lit by it or by the veil', () => {
+  const s = begin()
+  const ids = s.draw('flying').filter(d => d.a[1] > 0.31).map(d => d.id)
+  assert.ok(ids.length > 200)
+  s.set({ gust: 1 })
+  for (let i = 0; i < 26 * 30; i++) {
+    s.step()
+    if (i % 5) continue
+    const { W, H, light } = s.cells()
+    for (const id of ids) {
+      const { at } = s.layer.flying.place(0, id)
+      const col = Math.floor(((at[0] + 1) / 2) * 700 / CELL), row = Math.floor(((at[1] + 1) / 2) * 500 / CELL)
+      if (col < 0 || row < 0 || col >= W || row >= H) continue
+      assert.ok(light[row * W + col] > 0.05, `flake ${id} at second ${i / 30}`)
+    }
+  }
 })
 
 test('it calms down to the snow there was before', () => {
@@ -76,7 +76,7 @@ test('it calms down to the snow there was before', () => {
   s.set({ gust: 1 })
   s.go(26)
   const [after] = record(s, 0.1)
-  assert.ok(Math.abs(after.count - before.count) < before.count * 0.12)
+  assert.ok(Math.abs(after.light - before.light) < before.light * 0.15, `${after.light} after ${before.light}`)
   assert.ok(Math.abs(after.pace.x - before.pace.x) < 0.6)
 })
 
@@ -88,8 +88,9 @@ for (const [name, at, seconds] of [['gust', [30, 72, 125], 25], ['heavy', [15, 6
     const calls = { 0: { [name]: 1 } }
     for (const i of at) calls[i] = { [name]: (flip = 1 - flip) }
     const seen = record(s, seconds * 0.6, calls)
-    const peak = Math.max(...seen.map(x => x.count))
-    assert.ok(Math.min(...seen.map(x => x.count)) >= calm.count * 0.88, `least ${Math.min(...seen.map(x => x.count))} of ${calm.count}`)
+    const light = seen.map(x => x.light)
+    const peak = Math.max(...light)
+    assert.ok(Math.min(...light) >= calm.light * 0.8, `least ${Math.min(...light)} of ${calm.light}`)
     assert.ok(jump(seen, x => x.light) < Math.max(peak * 0.14, 14), `light jumps by ${jump(seen, x => x.light)} of ${peak}`)
   })
 }
@@ -115,11 +116,13 @@ test('five levels, each with more snow, and a change comes slowly', () => {
   const seen = record(s, 3, { 0: set({ level: 5 }) })
   assert.ok(jump(seen, x => x.count) < counts[4] / 5, `jumps by ${jump(seen, x => x.count)} of ${counts[4]}`)
   // A storm starts from the level.
-  s.go(3)
-  const calm = flakesOf(s).length
-  s.set({ gust: 1 })
-  s.go(9)
-  assert.ok(flakesOf(s).length > calm * 1.4)
+  const storm = level => {
+    const s = begin({ level })
+    s.set({ gust: 1 })
+    s.go(9)
+    return s.cells().sum
+  }
+  assert.ok(storm(1) < storm(3) * 0.92)
 })
 
 test('the trimmings are off until asked for, each on its own', () => {
@@ -171,23 +174,26 @@ test('one round of fireworks, or rounds by themselves', () => {
   assert.ok(on >= 5 && on < 30, `${on} s of 80`)
 })
 
-test('a storm leaves the drifts alone, and the pointer clears a path in it', () => {
-  const s = begin()
-  s.set(set({ rush: 1 }))
-  s.go(15)
-  const drift = s.buffers.find(b => b.w === 512)
-  const deep = () => drift.d.reduce((sum, x, i) => (i % 4 ? sum : sum + x), 0)
-  const before = deep()
-  s.set({ gust: 1 })
-  s.go(10)
-  assert.ok(deep() >= before * 0.99)
-  const near = () => total(s.draw('flying').filter(d => Math.abs(d.y - 300) < 40 && d.x > 200 && d.x < 500))
-  const full = near()
-  const from = s.G.time
-  s.go(0.6, t => [150 + 700 * (t - from), 300])
-  assert.ok(near() < full * 0.4, `${near()} of ${full}`)
-  s.go(4)
-  assert.ok(near() > full * 0.6)
+test('a storm leaves the drifts alone, and the pointer clears a path in it, which closes again', () => {
+  // Two alike: the pointer moves in the first alone.
+  const both = [begin(), begin()]
+  const deep = s => s.buffers.find(b => b.w === 512).d.reduce((sum, x, i) => (i % 4 ? sum : sum + x), 0)
+  const near = s => {
+    const { W, light } = s.cells()
+    return light.reduce((sum, x, i) => sum + (Math.abs(Math.floor(i / W) * CELL - 300) < 40 && (i % W) * CELL > 200 && (i % W) * CELL < 500 ? x : 0), 0)
+  }
+  for (const s of both) { s.set(set({ rush: 1 })); s.go(15) }
+  const before = deep(both[0])
+  for (const s of both) { s.set({ gust: 1 }); s.go(10) }
+  assert.ok(deep(both[0]) >= before * 0.99)
+  const from = both[0].G.time
+  both[0].go(0.6, t => [150 + 700 * (t - from), 300])
+  both[1].go(0.6)
+  const [swept, full] = both.map(near)
+  assert.ok(swept < full * 0.4, `${swept} of ${full}`)
+  for (const s of both) s.go(4)
+  const [closed, still] = both.map(near)
+  assert.ok(closed > still * 0.75, `${closed} of ${still}`)
 })
 
 test('Reduce Motion: a still picture, and no fireworks', () => {
@@ -279,11 +285,11 @@ test('the midnight show lasts two minutes, calls no storm of light and goes on i
 
 test('a party in a storm keeps every layer', () => {
   const s = begin({ level: 4, tree: 1, lights: 1, turns: 25, long: 5 }, { width: 1512, height: 945 })
-  const least = flakesOf(s).length
+  const least = s.cells().sum
   s.set({ gust: 1, ...set({ level: 4, tree: 1, lights: 1, turns: 25, long: 5, midnight: 1 }) })
   for (let t = 0; t < 10; t++) {
     s.go(2.4)
-    assert.ok(flakesOf(s).length > least * 0.9)
+    assert.ok(s.cells().sum > least * 0.9)
     for (const name of LAYERS) assert.ok(s.covers(s.layer[name]) < s.layer[name].o.cover * WINDOW * 0.95, name)
   }
 })

@@ -1,7 +1,9 @@
 // Dotted snow on a clear ground. Everything lands on one grid of 8.5 points and moves twelve times a second.
 // Passes: "sky" keeps the clocks, "air" the wind the pointer stirs, "drift" the snow on the floor, "flakes" and "grains"
-// what is in the air. "show" draws the floor, "pine" the tree, "flying" and "thrown" what is in the air, then come the
-// string of lights, the falling star and the fireworks. A storm is the same flakes: faster, larger, more of them.
+// what is in the air. "veil" is the storm's cover, one texel a cell. "show" draws it and the floor, "pine" the tree,
+// "flying" and "thrown" what is in the air, then come the string of lights, the falling star and the fireworks.
+// A storm is the veil, which thickens over the falling snow and thins out again. A picture has no `cover` to keep to, so
+// however thick it gets, the app never hides it, and the flakes stay few enough for theirs.
 import {
   abs, buffer, clamp, composer, cos, dt, exp, first, floor, fract, int, length, max, min, mix, mod, picture, pointers,
   px, scene, shader, shapes, sin, size, smoothstep, sqrt, step, still, time, unsigned, values, vec2, vec3, vec4,
@@ -9,18 +11,19 @@ import {
 import type { Buffer } from 'claude-code/shader'
 
 const CELL = 8.5
-// Room for a storm. In calm at most CALM of them fly.
+// Room for a snowfall. In calm at most CALM of them fly at the usual level.
 const FLAKES = 3600
 // They are kept in two rows: a buffer is 2048 wide at most.
 const ROW = FLAKES / 2
 const CALM = 1200
-// A flake and the two dots it drags in a storm.
-const STREAK = 3
 const GRAINS = 420
 const COLUMNS = 512
 const STORM_AFTER = 300
 const STORM_EVERY = 60
 const DRIFT_AFTER = 600
+// How uneven the storm's cover is from cell to cell, and how softly its dots come and go.
+const SPECK = 0.2
+const SOFT = 0.12
 const NONE = 9000
 // In seconds from its call: each event swells until `up`, starts to fade at `down` and is over at `end`.
 type Course = { up: number; down: number; end: number }
@@ -115,8 +118,9 @@ const again = (t: number, c: Course): number =>
 // call. 6: seconds since the drifts were rushed. 7: `look` a frame ago, the choices as last read or -1 before that, snow
 // on the branches, how low the lights hang. 8: two rounds of fireworks, the seconds since each began and its seed. 9: `call`
 // and `lamps` a frame ago, each followed by what was last read. 10: lamps lit by turns, by long ones, the star, seconds
-// since it was lit. 11: seconds since the midnight show began, and its seed.
-const sky: Buffer = buffer({ size: [12, 1], float: 32, filter: 'nearest' }, p => {
+// since it was lit. 11: seconds since the midnight show began, and its seed. 12: the storm as the veil draws it, renewed
+// once a beat: how far it has blown and fallen, in cells, its strength, and how white it is.
+const sky: Buffer = buffer({ size: [13, 1], float: 32, filter: 'nearest' }, p => {
   const a = sky.at(vec2(0, 0))
   const b = sky.at(vec2(1, 0))
   const cell = p.cell.x
@@ -134,7 +138,19 @@ const sky: Buffer = buffer({ size: [12, 1], float: 32, filter: 'nearest' }, p =>
     if (cell < 7.5) return vec4(mood.look, -1, 0.3, floor(floor(mood.look + 0.5) / 40))
     if (cell < 8.5) return vec4(999, 999, 0, 0)
     if (cell < 9.5) return vec4(mood.call, -1, mood.lamps, -1)
-    return cell < 10.5 ? vec4(0, 0, 0, 999) : vec4(999, 0, 0, 0)
+    return cell < 10.5 ? vec4(0, 0, 0, 999) : cell < 11.5 ? vec4(999, 0, 0, 0) : vec4(0)
+  }
+  if (cell > 11.5) {
+    if (!isBeat()) return old
+    const storm = swell(a.y, STORM)
+    // It whites out as it reaches its height, then settles into banks. Eased, so a storm called again whitens slowly too.
+    const white = a.y > STORM.up - 1.5 && a.y < STORM.up + 3 ? 1 : 0
+    return vec4(
+      old.x + windOf(storm) * STEP,
+      old.y + (storm > 0 ? (0.11 + 0.2 * storm) * STEP : 0),
+      storm,
+      storm > 0 ? old.w + (white - old.w) * 0.06 : 0,
+    )
   }
   if (cell > 10.5) {
     return isFlipped(8) && old.x > SHOW_FOR ? vec4(0, floor(time * 30), 0, 0) : vec4(min(old.x + dt, 999), old.y, 0, 0)
@@ -271,6 +287,10 @@ function isQuiet(): boolean {
 }
 // The storm, 0 to 1. It swells for seven seconds, blows for ten and calms for seven and a half.
 const stormNow = (): number => swell(sky.at(vec2(0, 0)).y, STORM)
+// Its wind, in cells a frame.
+function windOf(storm: number): number {
+  return 0.87 * storm * sqrt(storm)
+}
 // The choices, eased: how much snow, from -2 to 2, then the tree and the lights, 0 to 1.
 const chosen = (): vec4 => sky.at(vec2(2, 0))
 
@@ -441,7 +461,7 @@ const flakes: Buffer = buffer({ size: [ROW, 2], float: 32, filter: 'nearest' }, 
   const storm = stormNow()
   const own = 0.6 + 0.5 * (0.55 + 0.9 * rnd(id, 3))
   const breath = max(sin(time * 0.31 + sin(time * 0.13) * 2), 0)
-  const wind = 0.95 * storm * sqrt(storm) + 0.14 * breath * breath * breath * (1 - storm)
+  const wind = windOf(storm) + 0.14 * breath * breath * breath * (1 - storm)
   const pace = STEP * (1 + 0.08 * chosen().x)
   const spot = vec2((at.x + 0.5) * CELL, at.y * CELL + g.offset)
   const pull = pullAt(id, spot)
@@ -503,6 +523,35 @@ const grains: Buffer = buffer({ size: [GRAINS, 2], float: 32, filter: 'nearest' 
   return isLife ? vec4(left, 0, 0, 1) : born
 })
 
+// The storm's cover in each cell, 0 to 1: up to a half a small dot comes up, from there it grows into a large one. It has
+// no hard steps, so a cell dims and swells as the storm blows through it, and does not blink.
+const veil = buffer({ scale: 1 / CELL, float: 16, filter: 'nearest' }, p => {
+  const now = sky.at(vec2(12, 0))
+  const storm = now.z
+  if (storm <= 0) return vec4(0, 0, 0, 1)
+  const g = grid()
+  const col = p.cell.x
+  const row = p.cell.y
+  const tree = treeNow()
+  if (tree.on > 0.5 && abs(col - tree.at) <= treeWide(tree.half, tree.high, row) + 0.25) return vec4(0, 0, 0, 1)
+  const x = col + now.x
+  const y = row + now.y * 0.5
+  // Broad banks roll by, and thin streaks run through them faster.
+  const bank = cloud(x / 34, y / 13 + 2 * sin(x / 60), 3) * 0.7 + cloud(x / 12, y / 5, 7) * 0.3
+  const roll = sin(x / 23 + y / 9 + bank * 3)
+  const along = x + now.x * 0.5
+  const streak = cloud(along / 46, y / 5.2 + 0.6 * sin(x / 31), 11) * 0.62 + cloud(along / 13, y / 1.4, 13) * 0.38
+  const shape = (0.85 * (smoothstep(0.28, 0.72, bank) * 2 - 1) * 0.42 + 0.17 * roll + 0.05 + 0.26 * now.w) * storm
+  // A low level thins it. A high one adds nothing: the flakes are many already.
+  const cover = 0.1 * now.w - 0.05 - 0.8 * (1 - storm) + 0.07 * min(chosen().x, 0)
+  const speck = rnd(floor(x), row)
+  const v = cover + shape + 0.68 * smoothstep(0.34, 0.72, streak) + (speck - 0.5) * SPECK
+  // The pointer sweeps a clear path through the storm, which closes again in a second or two.
+  const swept = smoothstep(12, 90, length(airAt(vec2((col + 0.5) * CELL, row * CELL + g.offset))))
+  const lit = v - 1.2 * swept
+  return vec4(0.5 * smoothstep(0.25 - SOFT, 0.25 + SOFT, lit) + 0.5 * smoothstep(0.62 - SOFT, 0.62 + SOFT, lit), 0, 0, 1)
+})
+
 // Dots, in points: their radii and their color.
 const SMALL = 1.05
 const LARGE = 1.6
@@ -529,7 +578,13 @@ const show = picture(p => {
   const x = (col + 0.5) * CELL
   const deep = depthAt(x) / CELL
   const under = deep - (row + g.offset / CELL)
-  if (under <= 0 || deep <= 0.3) return vec4(0)
+  if (under <= 0 || deep <= 0.3) {
+    const lit = veil.at(vec2(col, max(row, 0))).r
+    if (lit < 0.01) return vec4(0)
+    const wide = mix(SMALL, LARGE, clamp(lit * 2 - 1, 0, 1))
+    const solid = smoothstep(wide + 0.5 * p.px, wide - 0.5 * p.px, off) * min(lit * 2, 1) * (1 - 0.8 * wordsAt(x))
+    return vec4(ink() * solid, solid)
+  }
   const slope = (depthAt(x + 4 * CELL) - depthAt(x - 4 * CELL)) / (8 * CELL)
   const crust = 1.3 + (2.5 + 0.35 * deep * smoothstep(-0.1, 0.45, slope)) * (0.15 + 0.85 * cloud(col / 5, row / 3, 17))
   const r = under < crust ? LARGE : SMALL
@@ -605,12 +660,10 @@ const pine = shapes(
   spot => disc(spot.a, spot.b.rgb, spot.coord, spot.px),
 )
 
-// More of them fly in a storm. A flake near the edge of the count is part clear, so each fades in and out in the air.
+// A flake near the edge of the count is part clear, so each fades in and out in the air.
 const flying = shapes(
-  { count: 1, instances: FLAKES * STREAK, cover: 0.45, draw: 'points' },
-  (vertex, instance) => {
-    const id = floor(instance / STREAK)
-    const tail = instance - id * STREAK
+  { count: 1, instances: FLAKES, cover: 0.2, draw: 'points' },
+  (vertex, id) => {
     const g = grid()
     const storm = stormNow()
     const event = eventsNow()
@@ -618,20 +671,23 @@ const flying = shapes(
     const flake = placeOf(id, flakes.at(vec2(mod(id, ROW), floor(id / ROW))))
     const area = ((g.cols + 24) * (g.rows + 6)) / 11856
     const calm = min(426 * area, CALM) * sky.at(vec2(1, 0)).y * exp(0.45 * level)
-    const many = min(calm * (1 + 1.4 * event.heavy + 0.5 * abs(event.blast) + 3.1 * storm), FLAKES * 1.1)
+    // Above the usual level a squall and a storm add fewer: with so many in the air it would only flicker.
+    const spare = 1 - 0.5 * max(level, 0)
+    const many = min(calm * (1 + 1.4 * event.heavy + spare * (0.5 * abs(event.blast) + 0.3 * storm)), FLAKES * 1.1)
     const there = clamp((many - id) / (0.08 * many + 1), 0, 1)
-    // The streak trails up the wind and grows out of the flake as the storm does.
-    const drag = clamp(2 * storm * (0.55 + 0.45 * rnd(id, 541)) - tail + 1, 0, 1) * (1 - 0.22 * tail)
-    const col = floor(flake.x + 0.5 + tail * 0.95)
-    const row = floor(flake.y + 0.5 + tail * 0.42)
-    const share = 0.3 + 0.05 * level + 0.35 * event.heavy + 0.35 * storm
+    const col = floor(flake.x + 0.5)
+    const row = floor(flake.y + 0.5)
+    const share = 0.3 + 0.05 * level + 0.35 * event.heavy + 0.2 * storm
     const grown = smoothstep(-0.05, 0.05, share - rnd(id, 5))
-    const r = tail > 0.5 ? SMALL : mix(SMALL, LARGE + 0.25 * storm, grown)
+    const r = mix(SMALL, LARGE, grown)
     // The pointer sweeps a clear path through the storm, which closes again in a second or two.
     const swept = storm > 0 ? storm * smoothstep(45, 120, length(airAt(vec2((col + 0.5) * CELL, row * CELL + g.offset)))) : 0
     const tree = treeNow()
     const isCaught = tree.on > 0.5 && abs(col - tree.at) <= treeWide(tree.half, tree.high, row) + 0.25
-    const dot = dotAt(col, row, r, there * (tail > 0.5 ? drag : 1) * (1 - swept) * dimAt(col, 0.68 - 0.13 * storm), ink(), 0)
+    const solid = there * (1 - swept) * dimAt(col, 0.68 + 0.12 * storm)
+    // Over a dot of the veil it adds only what it has more, so the storm does not sparkle with flakes that cross it.
+    const lit = min(veil.at(vec2(max(col, 0), max(row, 0))).r * 2, 1) * dimAt(col, 0.8)
+    const dot = dotAt(col, row, r, storm > 0 ? max(solid - lit, 0) / max(1 - lit, 0.01) : solid, ink(), 0)
     return { at: dot.at, size: dot.size, a: dot.a, b: dot.b, hide: dot.hide || isCaught }
   },
   spot => disc(spot.a, spot.b.rgb, spot.coord, spot.px),
@@ -729,4 +785,4 @@ const rounds = shapes(
   spot => disc(spot.a, spot.b.rgb, spot.coord, spot.px),
 )
 
-export default shader({ fps: 30, passes: [sky, air, drift, flakes, grains, show, pine, flying, thrown, garland, star, rounds] })
+export default shader({ fps: 30, passes: [sky, air, drift, flakes, grains, veil, show, pine, flying, thrown, garland, star, rounds] })

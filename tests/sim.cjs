@@ -1,5 +1,5 @@
 // Plays hooks/snow.ts on the CPU, so the snow can be measured and looked at without the app or a GPU.
-// It needs TypeScript: `npm install --no-save typescript`, or TYPESCRIPT=<path to the package>.
+// It needs TypeScript: `npm install --no-save typescript@5`, or TYPESCRIPT=<path to the package>.
 const fs = require('fs')
 const zlib = require('zlib')
 const ts = require(process.env.TYPESCRIPT || 'typescript')
@@ -167,11 +167,34 @@ exports.load = (file, options = {}) => {
     return all
   }
   // Square points the app counts for a layer. Past `cover` windows of 1512x945 it hides the whole layer.
-  const covers = (layer, px = G.px) => dots(layer).reduce((sum, d) => {
+  const covers = (layer, px = G.px, all = dots(layer)) => all.reduce((sum, d) => {
     if (!d.isStrip) return sum + (d.wide + 2 * px) ** 2
     const box = d.wide + 3 * px
     return sum + 2 * Math.min(box * box, d.wide * d.wide / 2 + 8 * box * px)
   }, 0)
+
+  // How bright each cell of the grid is, floor and air together: 1 is a whole large dot. What the app would hide is left out.
+  const cells = () => {
+    const CELL = 8.5, W = Math.ceil(G.size[0] / CELL), H = Math.ceil(G.size[1] / CELL), light = new Float32Array(W * H)
+    const picture = passes.find(p => p.picture).picture
+    const top = G.composer[2] - G.composer[0] > 0.02 ? G.composer[3] * G.size[1] : 0, offset = (top + 0.35 * CELL) % CELL
+    const ask = (x, y) => picture({ uv: mk(x / G.size[0], y / G.size[1]), point: mk(x, y), cell: mk(0, 0), pixel: mk(0, 0), px: 0.5 })[3]
+    const small = 0.43
+    for (let i = 0; i < light.length; i++) {
+      const x = ((i % W) + 0.5) * CELL, y = Math.floor(i / W) * CELL + offset, a = ask(x, y)
+      // Whether the dot is a large one shows between the two radii.
+      if (a > 0) light[i] = a * (small + (1 - small) * Math.min(ask(x + 1.33, y) / a, 1))
+    }
+    for (const layer of layers) {
+      const all = dots(layer)
+      if (covers(layer, G.px, all) > layer.o.cover * 1.0625 * 1512 * 945) continue
+      for (const d of all) {
+        const col = Math.floor(d.x / CELL), row = Math.round((d.y - offset) / CELL), i = row * W + col
+        if (col >= 0 && col < W && row >= 0 && row < H) light[i] += d.a[1] * (d.a[0] / 1.6) ** 2 * (1 - Math.min(light[i], 1))
+      }
+    }
+    return { W, H, light, sum: light.reduce((a, b) => a + b, 0) }
+  }
 
   // Paints a frame, RGB, `scale` pixels a point.
   const paint = (scale = 1) => {
@@ -182,7 +205,9 @@ exports.load = (file, options = {}) => {
     const kept = G.px
     G.px = 1 / scale
     const picture = passes.find(p => p.picture).picture
-    const deep = options.whole ? null : buffers.find(b => b.w === 512 && b.h === 1)
+    // Without a storm the picture is the floor alone, so what is above it is skipped.
+    const isStorm = buffers.some(b => b.o.scale === 1 / 8.5 && b.d?.some((x, i) => i % 4 === 0 && x > 0))
+    const deep = options.whole || isStorm ? null : buffers.find(b => b.w === 512 && b.h === 1)
     const top = deep ? Math.max(...Array.from({ length: 512 }, (_, i) => deep.d[i * 4])) + 12 : G.size[1]
     for (let y = Math.max(0, Math.floor(H - top * scale)); y < H; y++) for (let x = 0; x < W; x++) {
       const uv = mk((x + 0.5) / W, 1 - (y + 0.5) / H)
@@ -207,7 +232,7 @@ exports.load = (file, options = {}) => {
     return { width: W, height: H, data: Buffer.from(Uint8ClampedArray.from(d).buffer) }
   }
 
-  return { G, set, go, step, buffers, layers, dots, covers, paint, values }
+  return { G, passes, set, go, step, buffers, layers, dots, covers, cells, paint, values }
 }
 
 exports.png = ({ width, height, data }) => {

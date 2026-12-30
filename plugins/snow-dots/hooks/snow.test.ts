@@ -15,7 +15,7 @@ function world(on: On) {
     sets += 1
     return { value: { isDrawn: true, requestId: 'b' } }
   })
-  on('theme.clear', () => ({ value: undefined }))
+  on('theme.clear', () => ({ value: { isDrawn: false, reason: 'cleared' } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
   on('turn.complete', (_, e) => ({ text: e.answer }))
